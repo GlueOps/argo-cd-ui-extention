@@ -27,7 +27,7 @@ jobs:
           mkdir -p resources/otel-extension
           cp extensions/otel/dist/extensions.js resources/otel-extension/extensions.js
           tar -czf extension.tar.gz resources/
-      - uses: softprops/action-gh-release@v1
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           files: extension.tar.gz
           tag_name: ${{ github.event.release.tag_name }}
