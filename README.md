@@ -11,5 +11,7 @@ on an application in Argo CD. The links come from
 
 ## Release
 
-Run the **Release** workflow on `main` with the new version. For a test version, use a name such as `v0.1.6-rc1`; any branch
-works. Don't create the release by hand: releases are immutable, so the file can't be added afterwards.
+- **New version:** merge the release pull request that release-please keeps open. It publishes `extension.tar.gz` with the release.
+- **Test version:** run the **Test release** workflow on any branch, with a version such as `v0.1.6-rc1`.
+
+Don't create a release by hand: releases are immutable, so the file can't be added afterwards.
