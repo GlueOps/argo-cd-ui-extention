@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: New version, such as v0.1.6
+        description: New version, such as v0.1.6 (from main) or v0.1.6-rc1 (a test version, from any branch)
         required: true
 
 permissions:
@@ -12,7 +12,6 @@ permissions:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -22,13 +21,19 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26'
           package-manager-cache: false
       - run: ./build.sh
       # Releases are immutable: gh uploads the file to a draft and publishes it afterwards.
       - run: |
-          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Use a version such as v0.1.6"; exit 1; }
-          gh release create "$VERSION" extension.tar.gz --target "$GITHUB_SHA" --generate-notes
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+$ ]]; then
+            kind=--prerelease
+          elif [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF" == refs/heads/main ]]; then
+            kind=--latest
+          else
+            echo "::error::Use v1.2.3 on main, or v1.2.3-rc1 for a test version"; exit 1
+          fi
+          gh release create "$VERSION" extension.tar.gz "$kind" --target "$GITHUB_SHA" --generate-notes
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
