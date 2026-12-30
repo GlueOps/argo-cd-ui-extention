@@ -2,7 +2,7 @@
 set -e
 
 cd extensions/otel
-npm install
+npm ci
 npm run build
 cd ../..
 

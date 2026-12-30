@@ -1,0 +1,34 @@
+name: Test release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Test version, such as v0.1.6-rc1
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - run: ./build.sh
+      # Releases are immutable: gh uploads the file to a draft and publishes it afterwards.
+      - run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+$ ]] || { echo "::error::Use a test version such as v0.1.6-rc1"; exit 1; }
+          gh release create "$VERSION" extension.tar.gz --prerelease --target "$GITHUB_SHA" --notes "Test version from $GITHUB_REF_NAME"
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
