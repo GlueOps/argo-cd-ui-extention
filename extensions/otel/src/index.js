@@ -129,16 +129,9 @@
       return {
         panelBg: 'transparent',
         panelBorder: '1px solid rgba(255, 255, 255, 0.14)',
-        heading: '#dce3e8',
-        muted: '#8fa3b0',
-        loading: '#6cb1ff',
-        warn: '#e0a458',
         chipBg: 'rgba(108, 177, 255, 0.12)',
         chipBorder: '1px solid rgba(108, 177, 255, 0.35)',
         chipText: '#6cb1ff',
-        neutralChipBg: 'rgba(255, 255, 255, 0.06)',
-        neutralChipBorder: '1px solid rgba(255, 255, 255, 0.16)',
-        neutralChipText: '#b8c4ce',
         menuBg: '#1f2933',
         menuBorder: '1px solid rgba(255, 255, 255, 0.14)',
         menuItemText: '#dce3e8',
@@ -148,16 +141,9 @@
     return {
       panelBg: 'transparent',
       panelBorder: '1px solid #dbeafe',
-      heading: '#334155',
-      muted: '#64748b',
-      loading: '#1d4ed8',
-      warn: '#b45309',
       chipBg: '#dbeafe',
       chipBorder: '1px solid #93c5fd',
       chipText: '#1d4ed8',
-      neutralChipBg: '#f1f5f9',
-      neutralChipBorder: '1px solid #cbd5e1',
-      neutralChipText: '#475569',
       menuBg: '#ffffff',
       menuBorder: '1px solid #e2e8f0',
       menuItemText: '#0f172a',
@@ -215,14 +201,16 @@
       headers: headers,
       signal: controller.signal
     }).then(function(response) {
-      window.clearTimeout(timeoutId);
       if (!response.ok) {
-        return response.text().then(function(details) {
-          throw new Error('Request failed (' + response.status + '): ' + details.slice(0, 120));
-        });
+        var error = new Error('Request failed (' + response.status + ')');
+        error.status = response.status;
+        throw error;
       }
       return response.json();
-    }).catch(function(err) {
+    }).then(function(body) {
+      window.clearTimeout(timeoutId);
+      return body;
+    }, function(err) {
       window.clearTimeout(timeoutId);
       throw err;
     });
@@ -234,347 +222,328 @@
     return fetchJson(url, headers, config.requestTimeoutMs)
       .then(function(payload) {
         var safe = payload && typeof payload === 'object' ? payload : {};
-        return {
-          failed: false,
-          categories: Array.isArray(safe.categories) ? safe.categories : [],
-          lastUpdated: safe.metadata ? safe.metadata.last_updated : null
-        };
+        return { failed: false, categories: Array.isArray(safe.categories) ? safe.categories : [] };
       })
-      .catch(function() {
-        // Still resolve rather than reject -- callers depend on that -- but say
-        // so, since "the backend is not there" and "the backend says there are
-        // no links" need different handling: only the first should stop us
-        // calling again.
-        return { failed: true, categories: [], lastUpdated: null };
+      .catch(function(err) {
+        // No status: the network, a timeout or an answer that isn't JSON.
+        return { failed: true, status: err && err.status, categories: [] };
       });
   }
 
-  // Links are derived from the Application's identity and its deployment-config
-  // repo, so they are effectively static for the life of a page view. Argo CD
-  // remounts status-panel extensions whenever the Application object updates --
-  // with `timeout.reconciliation: 10s` in argocd-cm that is every ~10s -- and a
-  // remount resets useState, so without this cache every reconcile blanked the
-  // links behind "Loading links...". Keyed per application so switching apps
-  // never shows another app's links.
+  // Keeps the links when the user leaves an application and comes back. Keyed per
+  // application so switching apps never shows another app's links.
   var linksCache = {};
   var CACHE_TTL_MS = 5 * 60 * 1000;
 
-  // Clusters that run the extension without its backend would otherwise call
-  // /api/links on every remount -- every ~10s per open application, all failing.
-  // One failure marks the backend absent and every later mount skips the call
-  // entirely until the window expires, so a backend-less cluster costs a single
-  // request per 5 minutes instead of one per reconcile. Module-level, not
-  // per-application: the backend is a cluster-wide service, so if it is missing
-  // for one app it is missing for all of them. Cleared as soon as a call
-  // succeeds, so the panel reappears on its own once the backend is deployed.
-  var backendDownUntil = 0;
-  var BACKEND_DOWN_TTL_MS = 5 * 60 * 1000;
-
-  function backendKnownDown() {
-    return Date.now() < backendDownUntil;
-  }
+  // The wait after each failed call in a row; the last one repeats. A cluster can run the
+  // extension without its backend, so an open page must not keep asking often.
+  var RETRY_DELAYS_MS = [3 * 1000, 60 * 1000, 5 * 60 * 1000];
 
   function cacheKey(namespace, name) {
     return namespace + '/' + name;
   }
 
-  function useOtelData(application) {
+  function useCategories(application) {
     var appName = getApplicationName(application);
     var appNamespace = getApplicationNamespace(application);
     var projectName = getProjectName(application);
     var key = cacheKey(appNamespace, appName);
 
-    // Lazy initializer: on a remount this renders the cached links immediately
-    // rather than flashing the loading state.
-    var _React$useState = React.useState(function() {
-      var cached = appName ? linksCache[key] : null;
-      return {
-        // Known-down backend starts settled, not loading: there is nothing to
-        // wait for, and StatusPanel renders null either way.
-        loading: !cached && !backendKnownDown(),
-        error: '',
-        categories: cached ? cached.categories : [],
-        lastUpdated: cached ? cached.lastUpdated : null,
-        config: readConfig()
-      };
-    });
-    var state = _React$useState[0];
-    var setState = _React$useState[1];
+    var _React$useState = React.useState({ key: '', categories: [] });
+    var loaded = _React$useState[0];
+    var setLoaded = _React$useState[1];
 
+    // Argo CD passes a new application object on every update, so depend on its names only.
     React.useEffect(function() {
-      if (!appName) {
-        setState(function(prev) {
-          return Object.assign({}, prev, { loading: false, error: 'Application context is not available', lastUpdated: null });
-        });
-        return;
-      }
-
       var cached = linksCache[key];
-      var fresh = cached && (Date.now() - cached.fetchedAt) < CACHE_TTL_MS;
-      if (fresh) {
-        // Nothing to do: the lazy initializer already rendered these links.
-        return;
-      }
-
-      // Backend known absent: skip /api/links entirely. Cached links, if any,
-      // stay on screen -- a backend that went away should not wipe links that
-      // are still useful -- but nothing new is requested until the window ends.
-      if (backendKnownDown()) {
-        setState(function(prev) {
-          return Object.assign({}, prev, { loading: false, error: '' });
-        });
+      if (!appName || (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS)) {
         return;
       }
 
       var active = true;
+      var failures = 0;
+      var timer = null;
+      var retryWhenVisible = false;
       var config = readConfig();
-      var headers = buildHeaders(application);
 
-      // Only blank the panel when there is nothing to show. A stale cache is
-      // revalidated silently, so the links stay on screen while it refetches.
-      if (!cached) {
-        setState(function(prev) {
-          return Object.assign({}, prev, { loading: true, error: '', config: config });
+      function load() {
+        fetchLinks(config, application, buildHeaders(application)).then(function(result) {
+          if (!active) {
+            return;
+          }
+          if (result.failed) {
+            // A 4xx is an answer about this application, such as a missing permission.
+            if (!(result.status >= 400 && result.status < 500)) {
+              timer = window.setTimeout(retry, RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)]);
+              failures += 1;
+            }
+            return;
+          }
+          // An empty answer must not replace links already on screen.
+          if (cached && cached.categories.length > 0 && result.categories.length === 0) {
+            return;
+          }
+          linksCache[key] = { categories: result.categories, fetchedAt: Date.now() };
+          setLoaded({ key: key, categories: result.categories });
         });
       }
 
-      fetchLinks(config, application, headers).then(function(result) {
-        if (!active) {
+      function retry() {
+        if (document.hidden) {
+          retryWhenVisible = true;
           return;
         }
-        // A failed call must never be cached as a result. Mark the backend
-        // absent so later mounts skip the request, keep whatever links are
-        // already on screen, and leave the positive cache untouched so the
-        // next attempt after the window is a real retry.
-        if (result.failed) {
-          backendDownUntil = Date.now() + BACKEND_DOWN_TTL_MS;
-          setState(function(prev) {
-            return Object.assign({}, prev, { loading: false, error: '' });
-          });
-          return;
-        }
+        load();
+      }
 
-        // The call succeeded, so the backend is present: clear any earlier
-        // absence immediately rather than waiting out the window.
-        backendDownUntil = 0;
-
-        // A successful but empty response still must not replace links already
-        // on screen (the backend can transiently return nothing mid-sync).
-        if (cached && cached.categories.length > 0 && result.categories.length === 0) {
-          setState(function(prev) {
-            return Object.assign({}, prev, { loading: false });
-          });
-          return;
+      function onVisibilityChange() {
+        if (retryWhenVisible && !document.hidden) {
+          retryWhenVisible = false;
+          load();
         }
+      }
 
-        var lastUpdated = result.lastUpdated || new Date().toISOString();
-        linksCache[key] = {
-          categories: result.categories,
-          lastUpdated: lastUpdated,
-          fetchedAt: Date.now()
-        };
-        setState({
-          loading: false,
-          error: '',
-          categories: result.categories,
-          lastUpdated: lastUpdated,
-          config: config
-        });
-      }).catch(function(err) {
-        if (!active) {
-          return;
-        }
-        setState(function(prev) {
-          // A failed background revalidation must not throw away links that are
-          // already on screen -- keep showing the stale set rather than
-          // replacing a working panel with "Observability unavailable".
-          if (cached) {
-            return Object.assign({}, prev, { loading: false });
-          }
-          return Object.assign({}, prev, {
-            loading: false,
-            error: err && err.message ? err.message : 'Observability backend unavailable',
-            categories: [],
-            lastUpdated: null
-          });
-        });
-      });
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      load();
 
       return function() {
         active = false;
+        window.clearTimeout(timer);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       };
     }, [appName, appNamespace, projectName]);
 
-    return state;
+    if (loaded.key === key) {
+      return loaded.categories;
+    }
+    return appName && linksCache[key] ? linksCache[key].categories : [];
+  }
+
+  // Backend-supplied URLs are untrusted, so only links that survive safeHref count.
+  function usableCategories(categories) {
+    return categories.map(function(category) {
+      var links = category && Array.isArray(category.links) ? category.links : [];
+      return Object.assign({}, category, {
+        links: links.filter(function(link) { return link && safeHref(link.url); })
+      });
+    }).filter(function(category) { return category.links.length > 0; });
   }
 
   function StatusPanel(props) {
     var application = getApplication(props);
-    var appName = getApplicationName(application);
-    var theme = useArgoTheme();
-    var palette = getPalette(theme);
-    var state = useOtelData(application);
+    var palette = getPalette(useArgoTheme());
+    var categories = usableCategories(useCategories(application));
 
-    // Render NOTHING unless there are real links to show. Previously this
-    // always returned the bordered panel with the GlueOps logo, so a cluster
-    // running the extension without its backend got a permanent empty box --
-    // and, because fetchLinks resolved an outage as "no categories", usually
-    // without even the "Observability unavailable" line to explain it.
-    //
-    // Returning null means the extension can be shipped fleet-wide ahead of (or
-    // entirely without) its backend: no panel appears until links actually
-    // exist, so a missing backend is indistinguishable from an application that
-    // simply has none. That is what makes the always-on rollout safe.
-    if (!appName || state.loading || state.error) {
-      return null;
-    }
-
-    // linksComponent returns null both when there are no categories at all and
-    // when every category was filtered out -- e.g. all links rejected by
-    // safeHref. Ask it first and bail on null, so an empty panel is impossible
-    // rather than merely unlikely.
-    var linksEl = linksComponent(state.categories, palette);
-    if (!linksEl) {
+    // Render nothing without links, so the extension can run on clusters without its backend.
+    if (categories.length === 0) {
       return null;
     }
 
     return React.createElement(
       'div',
       { style: { padding: '8px', border: palette.panelBorder, borderRadius: '6px', backgroundColor: palette.panelBg, color: 'inherit' } },
-      React.createElement('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '8px' } },
+      React.createElement('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '16px' } },
         React.createElement(GlueOpsLogo, null)
       ),
-      linksEl
+      React.createElement(LinkButtons, {
+        key: cacheKey(getApplicationNamespace(application), getApplicationName(application)),
+        categories: categories,
+        palette: palette
+      })
     );
   }
 
-  function linksComponent(categories, palette) {
-    if (!categories || categories.length === 0) {
-      return null;
+  function buttonStyle(palette) {
+    return {
+      display: 'inline-flex',
+      alignItems: 'center',
+      padding: '6px 10px',
+      backgroundColor: palette.chipBg,
+      border: palette.chipBorder,
+      borderRadius: '4px',
+      color: palette.chipText,
+      textDecoration: 'none',
+      fontFamily: 'inherit',
+      fontSize: '11px',
+      fontWeight: 500,
+      lineHeight: 'inherit',
+      cursor: 'pointer'
+    };
+  }
+
+  // Argo CD's own styles hide the focus outline.
+  var FOCUS_CSS = '.glueops-links :focus-visible { outline: 2px solid currentColor !important; outline-offset: -2px; }';
+
+  // Always a menu, also with one link, so that it is clear what the link opens.
+  var MENU_IDS = ['vault-secrets', 'deployment-config', 'more'];
+
+  function LinkButtons(props) {
+    var _React$useState = React.useState(null);
+    var openKey = _React$useState[0];
+    var setOpenKey = _React$useState[1];
+
+    return React.createElement('div', { className: 'glueops-links', style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+      React.createElement('style', null, FOCUS_CSS),
+      props.categories.map(function(category, idx) {
+        // The index keeps two categories with the same or no id apart.
+        var key = category.id + '-' + idx;
+        var hint = category.status === 'degraded'
+          ? 'Best-effort: the exact workload could not be determined, so these links filter on the application name.'
+          : undefined;
+
+        if (category.links.length === 1 && MENU_IDS.indexOf(category.id) === -1) {
+          return React.createElement('a', {
+            key: key,
+            href: safeHref(category.links[0].url),
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: hint,
+            style: buttonStyle(props.palette)
+          }, category.label);
+        }
+
+        return React.createElement(LinkMenu, {
+          key: key,
+          label: category.label,
+          hint: hint,
+          links: category.links,
+          palette: props.palette,
+          open: openKey === key,
+          onToggle: function() { setOpenKey(openKey === key ? null : key); },
+          onClose: function() { setOpenKey(null); }
+        });
+      })
+    );
+  }
+
+  var MENU_MARGIN_PX = 8;
+
+  // Argo CD's status bar cuts off anything that sticks out of it, except position: fixed.
+  function placeMenu(button, menu) {
+    // The browser narrows a box near the right edge, so measure it at the left one.
+    menu.style.left = '0';
+    var rect = button.getBoundingClientRect();
+    var below = window.innerHeight - rect.bottom - 2 * MENU_MARGIN_PX;
+    var above = rect.top - 2 * MENU_MARGIN_PX;
+    var openUp = menu.scrollHeight > below && above > below;
+    var left = Math.min(rect.left, window.innerWidth - menu.offsetWidth - MENU_MARGIN_PX);
+
+    menu.style.left = Math.max(MENU_MARGIN_PX, left) + 'px';
+    menu.style.maxHeight = (openUp ? above : below) + 'px';
+    menu.style.top = openUp ? 'auto' : rect.bottom + 4 + 'px';
+    menu.style.bottom = openUp ? window.innerHeight - rect.top + 4 + 'px' : 'auto';
+  }
+
+  function LinkMenu(props) {
+    var palette = props.palette;
+    var rootRef = React.useRef(null);
+    var buttonRef = React.useRef(null);
+    var menuRef = React.useRef(null);
+
+    function closeToButton() {
+      props.onClose();
+      buttonRef.current.focus();
     }
 
-    return React.createElement('div', { style: { marginTop: '8px' } },
-      React.createElement('div', { style: { marginBottom: '8px', fontWeight: 600, fontSize: '12px', color: palette.heading } }, 'Context Links'),
-      React.createElement('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-        categories.map(function(category, idx) {
-          if (!category || typeof category !== 'object') {
-            return null;
-          }
-          var rawLinks = Array.isArray(category.links) ? category.links : [];
-          // Backend-supplied URLs are untrusted. Only links that survive safeHref
-          // are renderable, and every downstream decision -- single-vs-dropdown,
-          // whether the category shows at all -- is based on THIS list, not the raw
-          // one. Otherwise a category whose links were all rejected would render an
-          // empty dropdown and keep the panel visible when it should have hidden.
-          var links = rawLinks.filter(function(link) { return link && safeHref(link.url); });
-          var isSingleLink = links.length === 1;
-          var forceExpandable = category.id === 'vault-secrets' || category.id === 'deployment-config';
-          // Render whenever the backend gave us links. A 'degraded' category still
-          // carries working links -- it means a detail could not be confirmed (e.g.
-          // no Deployment exists, so the app name is used as the workload selector),
-          // not that the links are wrong. Gating on status === 'ok' hid every
-          // category except deployment-config, which is the only one the backend
-          // ever marks ok, so the panel rendered as a single Config Repo button.
-          var hasLinks = links.length > 0;
-          var degradedHint = category.status === 'degraded'
-            ? 'Best-effort: the exact workload could not be determined, so these links filter on the application name.'
-            : undefined;
-          // Suffix the index so two categories sharing an id (or a missing id)
-          // cannot collide into the same React key.
-          var categoryKey = (category.id != null ? category.id : 'cat') + '-' + idx;
+    // Argo CD re-renders the panel often, so place the menu again each time.
+    React.useLayoutEffect(function() {
+      if (props.open) {
+        placeMenu(buttonRef.current, menuRef.current);
+      }
+    });
 
-          if (category.id === 'vault-secrets' && category.status === 'ok' && links.length === 0) {
-            return React.createElement('span', {
-              key: categoryKey,
-              style: {
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: '6px 10px',
-                backgroundColor: palette.neutralChipBg,
-                border: palette.neutralChipBorder,
-                borderRadius: '4px',
-                color: palette.neutralChipText,
-                fontSize: '11px',
-                fontWeight: 500
-              }
-            },
-              category.icon ? React.createElement('span', { style: { marginRight: '4px' } }, category.icon) : null,
-              category.label
-            );
-          }
+    // A layout effect, so that Escape already works right after the click.
+    React.useLayoutEffect(function() {
+      if (!props.open) {
+        return;
+      }
 
-          if (!hasLinks) {
-            return null;
-          }
+      function onMouseDown(event) {
+        if (!rootRef.current.contains(event.target)) {
+          props.onClose();
+        }
+      }
+      function onKeyDown(event) {
+        if (event.key === 'Escape') {
+          // Argo CD reacts to Escape too.
+          event.stopPropagation();
+          closeToButton();
+        }
+      }
+      function onScroll(event) {
+        if (!menuRef.current.contains(event.target)) {
+          props.onClose();
+        }
+      }
 
-          if (isSingleLink && !forceExpandable) {
-            return React.createElement('a', {
-              key: categoryKey,
-              href: safeHref(links[0].url),
-              target: '_blank',
-              rel: 'noopener noreferrer',
-              title: degradedHint,
-              style: {
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: '6px 10px',
-                backgroundColor: palette.chipBg,
-                border: palette.chipBorder,
-                borderRadius: '4px',
-                color: palette.chipText,
-                textDecoration: 'none',
-                fontSize: '11px',
-                fontWeight: 500,
-                cursor: 'pointer',
-                transition: 'all 0.2s ease'
-              }
-            },
-              category.icon ? React.createElement('span', { style: { marginRight: '4px' } }, category.icon) : null,
-              category.label
-            );
-          }
+      // Scroll events don't bubble, so listen in the capture phase.
+      document.addEventListener('mousedown', onMouseDown, true);
+      document.addEventListener('keydown', onKeyDown, true);
+      document.addEventListener('scroll', onScroll, true);
+      window.addEventListener('resize', props.onClose);
+      return function() {
+        document.removeEventListener('mousedown', onMouseDown, true);
+        document.removeEventListener('keydown', onKeyDown, true);
+        document.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('resize', props.onClose);
+      };
+    }, [props.open]);
 
-          return React.createElement('div', { key: categoryKey, style: { position: 'relative' } },
-            React.createElement('details', {
-              style: {
-                display: 'inline-flex',
-                padding: '6px 10px',
-                backgroundColor: palette.chipBg,
-                border: palette.chipBorder,
-                borderRadius: '4px',
-                color: palette.chipText,
-                fontSize: '11px',
-                fontWeight: 500
-              }
-            },
-              React.createElement('summary', { title: degradedHint, style: { cursor: 'pointer', listStyle: 'none' } },
-                category.icon ? React.createElement('span', { style: { marginRight: '4px' } }, category.icon) : null,
-                category.label,
-                React.createElement('span', { style: { marginLeft: '6px', fontSize: '9px' } }, '▼')
-              ),
-              React.createElement('div', { style: { marginTop: '6px', backgroundColor: palette.menuBg, border: palette.menuBorder, borderRadius: '4px', overflow: 'hidden', minWidth: '220px' } },
-              links.map(function(link, linkIdx) {
-                return React.createElement('a', {
-                  key: linkIdx,
-                  href: safeHref(link.url),
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                  style: {
-                    display: 'block',
-                    padding: '8px 10px',
-                    textDecoration: 'none',
-                    color: palette.menuItemText,
-                    fontSize: '11px',
-                    borderBottom: linkIdx < links.length - 1 ? palette.menuDivider : 'none',
-                    backgroundColor: 'transparent',
-                    cursor: 'pointer'
-                  }
-                }, link.label || link.url);
-              })
-            ))
-          );
+    return React.createElement('div', {
+      ref: rootRef,
+      onBlur: function(event) {
+        // Without a new target, focus went nowhere: Safari does that on every mouse click.
+        if (props.open && event.relatedTarget && !rootRef.current.contains(event.relatedTarget)) {
+          props.onClose();
+        }
+      }
+    },
+      React.createElement('button', {
+        ref: buttonRef,
+        type: 'button',
+        title: props.hint,
+        'aria-expanded': props.open,
+        onClick: props.onToggle,
+        style: buttonStyle(palette)
+      },
+        props.label,
+        React.createElement('span', { 'aria-hidden': true, style: { marginLeft: '6px', fontSize: '9px' } }, '▼')
+      ),
+      props.open ? React.createElement('div', {
+        ref: menuRef,
+        style: {
+          position: 'fixed',
+          // Above the page, below Argo CD's sliding panels (20).
+          zIndex: 15,
+          boxSizing: 'border-box',
+          minWidth: '220px',
+          maxWidth: 'min(480px, calc(100vw - ' + 2 * MENU_MARGIN_PX + 'px))',
+          overflowY: 'auto',
+          backgroundColor: palette.menuBg,
+          border: palette.menuBorder,
+          borderRadius: '4px',
+          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.25)'
+        }
+      },
+        props.links.map(function(link, linkIdx) {
+          return React.createElement('a', {
+            key: linkIdx,
+            href: safeHref(link.url),
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            onClick: closeToButton,
+            style: {
+              display: 'block',
+              padding: '8px 10px',
+              textDecoration: 'none',
+              color: palette.menuItemText,
+              fontSize: '11px',
+              overflowWrap: 'anywhere',
+              borderBottom: linkIdx < props.links.length - 1 ? palette.menuDivider : 'none'
+            }
+          }, link.label || link.url);
         })
-      )
+      ) : null
     );
   }
 

@@ -1,6 +1,6 @@
 # Argo CD panel with GlueOps links
 
-The frontend extension that shows the "Context Links" panel (logs, metrics, traces, dashboards, secrets, configuration)
+The frontend extension that shows a panel with links (logs, pods, requests, traces, secrets, configuration)
 on an application in Argo CD. The links come from
 [argo-cd-extention-backend](https://github.com/GlueOps/argo-cd-extention-backend). Without links, the panel stays hidden.
 
