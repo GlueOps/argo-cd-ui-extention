@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/GlueOps/argo-cd-ui-extention/compare/v0.3.0...v0.4.0) (2026-12-31)
+
+
+### Features
+
+* show the panel's version when hovering over the logo ([#103](https://github.com/GlueOps/argo-cd-ui-extention/issues/103)) ([2fb847a](https://github.com/GlueOps/argo-cd-ui-extention/commit/2fb847a5853f6a67d7a927126e75a63249b5c6ba))
+
 ## [0.3.0](https://github.com/GlueOps/argo-cd-ui-extention/compare/v0.2.0...v0.3.0) (2026-12-31)
 
 
