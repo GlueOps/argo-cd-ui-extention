@@ -23,12 +23,15 @@ git merge-base --is-ancestor "$commit" "$main" || { echo "FAIL: $TAG is not on m
 git archive "$commit" | tar -x -C "$work/source"
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$work/source":/w -w /w "$NODE_IMAGE" ./build.sh >"$work/build.log" 2>&1 ||
   { cat "$work/build.log" >&2; exit 1; }
-curl -fsSL -o "$work/released.tar.gz" "$REPO/releases/download/$TAG/extension.tar.gz"
+mkdir "$work/download"
+for file in extension.tar.gz checksums.txt; do
+  curl -fsSL -o "$work/download/$file" "$REPO/releases/download/$TAG/$file"
+done
+(cd "$work/download" && sha256sum --check checksums.txt)
 
 tar -xzf "$work/source/extension.tar.gz" -C "$work/built"
-tar -xzf "$work/released.tar.gz" -C "$work/released"
+tar -xzf "$work/download/extension.tar.gz" -C "$work/released"
 # The archives themselves differ, because they contain timestamps.
 diff -r "$work/built" "$work/released" || { echo "FAIL: the published files differ from a fresh build" >&2; exit 1; }
 
-echo "OK: $TAG is on main and matches a fresh build. Its checksum:"
-sha256sum "$work/released.tar.gz" | cut -d' ' -f1
+echo "OK: $TAG is on main and matches a fresh build."

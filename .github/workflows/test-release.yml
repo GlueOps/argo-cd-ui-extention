@@ -31,9 +31,9 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
       - run: ./build.sh
-      # Releases are immutable: gh uploads the file to a draft and publishes it afterwards.
+      # Releases are immutable: gh uploads the files to a draft and publishes it afterwards.
       - run: |
-          gh release create "$VERSION" extension.tar.gz --prerelease --target "$GITHUB_SHA" --notes "Test version from $GITHUB_REF_NAME"
+          gh release create "$VERSION" extension.tar.gz checksums.txt --prerelease --target "$GITHUB_SHA" --notes "Test version from $GITHUB_REF_NAME"
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
