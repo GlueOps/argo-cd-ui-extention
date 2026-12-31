@@ -381,8 +381,8 @@
     };
   }
 
-  // Argo CD's own styles hide the focus outline.
-  var FOCUS_CSS = '.glueops-links :focus-visible { outline: 2px solid currentColor !important; outline-offset: -2px; }';
+  // Argo CD's own styles hide the focus outline. It is inside the button, or it would merge with the border.
+  var FOCUS_CSS = '.glueops-links :focus-visible { outline: 2px solid currentColor !important; outline-offset: -4px; }';
 
   // Always a menu, also with one link, so that it is clear what the link opens.
   var MENU_IDS = ['vault-secrets', 'deployment-config', 'more'];
