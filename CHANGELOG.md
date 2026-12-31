@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/GlueOps/argo-cd-ui-extention/compare/v0.2.0...v0.3.0) (2026-12-31)
+
+
+### Features
+
+* use the colors of the cluster-info page ([#101](https://github.com/GlueOps/argo-cd-ui-extention/issues/101)) ([83e0f5f](https://github.com/GlueOps/argo-cd-ui-extention/commit/83e0f5f60b2961d3e4febca613e5e1d101e38032))
+
 ## [0.2.0](https://github.com/GlueOps/argo-cd-ui-extention/compare/v0.1.6...v0.2.0) (2026-12-31)
 
 
