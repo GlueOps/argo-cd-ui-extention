@@ -124,49 +124,61 @@
     return theme;
   }
 
+  // Black parts of the logo disappear on a dark background.
+  var LOGO_OUTLINE = ['1px 0', '-1px 0', '0 1px', '0 -1px'].map(function(offset) {
+    return 'drop-shadow(' + offset + ' 0 #ffffff)';
+  }).join(' ');
+
+  // The colors of the cluster-info page (GlueOps/cluster-information-help-page-html). Its yellow is
+  // hard to read on white, so the light theme has its filled green buttons.
   function getPalette(theme) {
     if (theme === 'dark') {
       return {
-        panelBg: 'transparent',
-        panelBorder: '1px solid rgba(255, 255, 255, 0.14)',
-        chipBg: 'rgba(108, 177, 255, 0.12)',
-        chipBorder: '1px solid rgba(108, 177, 255, 0.35)',
-        chipText: '#6cb1ff',
-        menuBg: '#1f2933',
-        menuBorder: '1px solid rgba(255, 255, 255, 0.14)',
-        menuItemText: '#dce3e8',
-        menuDivider: '1px solid rgba(255, 255, 255, 0.08)'
+        panelBg: '#1e293b',
+        panelBorder: '1px solid #334155',
+        nameText: '#e2e8f0',
+        logoFilter: LOGO_OUTLINE,
+        chipBg: 'transparent',
+        chipBorder: '1px solid #f4c624',
+        chipText: '#f4c624',
+        chipArrow: '#f4c624',
+        menuBg: '#1e293b',
+        menuBorder: '1px solid #334155',
+        menuItemText: '#e2e8f0',
+        menuDivider: '1px solid #334155'
       };
     }
     return {
       panelBg: 'transparent',
-      panelBorder: '1px solid #dbeafe',
-      chipBg: '#dbeafe',
-      chipBorder: '1px solid #93c5fd',
-      chipText: '#1d4ed8',
+      panelBorder: '1px solid #cbd5e1',
+      nameText: '#0f172a',
+      logoFilter: 'none',
+      chipBg: '#084218',
+      chipBorder: '1px solid #084218',
+      chipText: '#ffffff',
+      chipArrow: '#f4c624',
       menuBg: '#ffffff',
-      menuBorder: '1px solid #e2e8f0',
+      menuBorder: '1px solid #cbd5e1',
       menuItemText: '#0f172a',
-      menuDivider: '1px solid #f1f5f9'
+      menuDivider: '1px solid #e2e8f0'
     };
   }
 
-  // GlueOps logo with a graceful text fallback if the image can't load (e.g. CSP/offline).
-  function GlueOpsLogo() {
+  // The name stays when the image can't load (e.g. CSP/offline).
+  function GlueOpsLogo(props) {
     var _React$useState = React.useState(false);
     var failed = _React$useState[0];
     var setFailed = _React$useState[1];
 
-    if (failed) {
-      return React.createElement('span', { style: { fontWeight: 700, fontSize: '13px', letterSpacing: '0.2px', color: 'inherit' } }, 'GlueOps');
-    }
-
-    return React.createElement('img', {
-      src: GLUEOPS_LOGO_URL,
-      alt: 'GlueOps',
-      style: { height: '20px', width: 'auto', display: 'block' },
-      onError: function() { setFailed(true); }
-    });
+    return React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', height: '26px', marginBottom: '10px' } },
+      failed ? null : React.createElement('img', {
+        src: GLUEOPS_LOGO_URL,
+        alt: '',
+        style: { height: '26px', width: 'auto', display: 'block', filter: props.palette.logoFilter },
+        onError: function() { setFailed(true); }
+      }),
+      React.createElement('span', { style: { fontWeight: 700, fontSize: '13px', color: props.palette.nameText } }, 'GlueOps')
+    );
   }
 
   function buildExtensionUrl(extensionName, path) {
@@ -341,10 +353,8 @@
 
     return React.createElement(
       'div',
-      { style: { padding: '8px', border: palette.panelBorder, borderRadius: '6px', backgroundColor: palette.panelBg, color: 'inherit' } },
-      React.createElement('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '16px' } },
-        React.createElement(GlueOpsLogo, null)
-      ),
+      { style: { padding: '8px', border: palette.panelBorder, borderRadius: '12px', backgroundColor: palette.panelBg, color: 'inherit' } },
+      React.createElement(GlueOpsLogo, { palette: palette }),
       React.createElement(LinkButtons, {
         key: cacheKey(getApplicationNamespace(application), getApplicationName(application)),
         categories: categories,
@@ -360,12 +370,12 @@
       padding: '6px 10px',
       backgroundColor: palette.chipBg,
       border: palette.chipBorder,
-      borderRadius: '4px',
+      borderRadius: '8px',
       color: palette.chipText,
       textDecoration: 'none',
       fontFamily: 'inherit',
       fontSize: '11px',
-      fontWeight: 500,
+      fontWeight: 600,
       lineHeight: 'inherit',
       cursor: 'pointer'
     };
@@ -507,7 +517,7 @@
         style: buttonStyle(palette)
       },
         props.label,
-        React.createElement('span', { 'aria-hidden': true, style: { marginLeft: '6px', fontSize: '9px' } }, '▼')
+        React.createElement('span', { 'aria-hidden': true, style: { marginLeft: '6px', fontSize: '9px', color: palette.chipArrow } }, '▼')
       ),
       props.open ? React.createElement('div', {
         ref: menuRef,
@@ -521,7 +531,7 @@
           overflowY: 'auto',
           backgroundColor: palette.menuBg,
           border: palette.menuBorder,
-          borderRadius: '4px',
+          borderRadius: '10px',
           boxShadow: '0 4px 12px rgba(0, 0, 0, 0.25)'
         }
       },
