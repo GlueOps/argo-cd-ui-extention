@@ -2,4 +2,5 @@ extensions/otel/node_modules/
 extensions/otel/dist/
 resources/
 extension.tar.gz
+checksums.txt
 .env.local

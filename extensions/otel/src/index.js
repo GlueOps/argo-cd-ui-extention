@@ -170,7 +170,10 @@
     var failed = _React$useState[0];
     var setFailed = _React$useState[1];
 
-    return React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', height: '26px', marginBottom: '10px' } },
+    return React.createElement('div', {
+      title: 'GlueOps panel v' + __EXTENSION_VERSION__,
+      style: { display: 'flex', alignItems: 'center', gap: '8px', width: 'fit-content', height: '26px', marginBottom: '10px' }
+    },
       failed ? null : React.createElement('img', {
         src: GLUEOPS_LOGO_URL,
         alt: '',

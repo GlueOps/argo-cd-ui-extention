@@ -23,11 +23,17 @@ jobs:
         with:
           node-version: '26'
           package-manager-cache: false
-      - run: ./build.sh
-      # Releases are immutable: gh uploads the file to a draft and publishes it afterwards.
+      # The panel shows this version when you hover over its logo.
       - run: |
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+$ ]] || { echo "::error::Use a test version such as v0.1.6-rc1"; exit 1; }
-          gh release create "$VERSION" extension.tar.gz --prerelease --target "$GITHUB_SHA" --notes "Test version from $GITHUB_REF_NAME"
+          npm version "$VERSION" --no-git-tag-version
+        working-directory: extensions/otel
+        env:
+          VERSION: ${{ inputs.version }}
+      - run: ./build.sh
+      # Releases are immutable: gh uploads the files to a draft and publishes it afterwards.
+      - run: |
+          gh release create "$VERSION" extension.tar.gz checksums.txt --prerelease --target "$GITHUB_SHA" --notes "Test version from $GITHUB_REF_NAME"
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
